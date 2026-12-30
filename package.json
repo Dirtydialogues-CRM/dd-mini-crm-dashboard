@@ -1,0 +1,20 @@
+{
+  "name": "dd-mini-crm-dashboard",
+  "version": "1.0.0",
+  "description": "Example: a read-only local dashboard of chats, fans and sales from the Dirty Dialogues API.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/server.js",
+    "start:env": "node --env-file=.env dist/server.js"
+  },
+  "keywords": ["dirtydialogues", "crm", "dashboard", "creator-economy", "api", "read-only"],
+  "license": "MIT",
+  "engines": { "node": ">=20.6" },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

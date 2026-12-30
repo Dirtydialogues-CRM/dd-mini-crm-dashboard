@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dirty Dialogues mini CRM dashboard (read-only)</title>
+<style>
+:root{--ink:#1c1622;--muted:#5d5566;--line:#e6e1ea;--bg:#fcfbfd;--card:#fff;--accent:#c2185b;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--ink:#eee9f2;--muted:#a79fb0;--line:#332c3a;--bg:#16121a;--card:#1d1822;--accent:#f06292;--bad:#f28b82}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+header{padding:18px 24px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:1.25rem;margin:0}.muted{color:var(--muted)}button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;cursor:pointer}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px;padding:20px 24px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+h2{font-size:1rem;margin:0 0 8px}.big{font-size:1.8rem;font-weight:700}
+table{border-collapse:collapse;width:100%;font-size:13.5px}td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}.err{color:var(--bad);font-size:13.5px}
+.bar{height:8px;background:var(--accent);border-radius:4px;min-width:1px}
+footer{padding:12px 24px 30px;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Mini CRM dashboard</h1>
+  <span class="muted" id="org">loading…</span>
+  <span class="muted" id="when"></span>
+  <button id="refresh" type="button">Refresh</button>
+</header>
+<main id="grid"></main>
+<footer>Read-only: this page and its server make no write calls. Data from the Dirty Dialogues API (<a href="https://api.dirtydialogues.com/skill.md">skill.md</a>). Independent software; not affiliated with OnlyFans or any other platform. 18+ only.</footer>
+<script>
+"use strict";
+const $ = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  for (const k of kids) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+};
+const asArray = (x) => Array.isArray(x) ? x : (x && Array.isArray(x.data) ? x.data : []);
+// Some nested fields (fan, model, sold_by) are documented without their inner shape.
+const show = (v) => {
+  if (v === null || v === undefined) return "";
+  if (typeof v !== "object") return String(v);
+  for (const k of ["name", "display_name", "username"]) if (typeof v[k] === "string") return v[k];
+  return JSON.stringify(v);
+};
+const usd = (n) => typeof n === "number" ? "$" + n.toFixed(2) : show(n);
+const table = (head, rows, numeric = []) => {
+  const t = $("table");
+  t.append($("tr", {}, ...head.map((h, i) => $("th", numeric.includes(i) ? { class: "n" } : {}, h))));
+  for (const r of rows) t.append($("tr", {}, ...r.map((c, i) => $("td", numeric.includes(i) ? { class: "n" } : {}, c))));
+  return t;
+};
+const card = (title, panel, render) => {
+  const s = $("section", {}, $("h2", {}, title));
+  if (!panel) s.append($("p", { class: "err" }, "No data."));
+  else if (!panel.ok) {
+    const hint = panel.status === 403 ? ` This key probably lacks ${panel.scope}.` :
+      panel.status === 401 ? " The key's access level may be too low (try a Chat manager key)." : "";
+    s.append($("p", { class: "err" }, panel.error + hint));
+  } else {
+    try { render(s, panel.data); } catch (e) { s.append($("p", { class: "err" }, "Unexpected response shape: " + e.message)); }
+  }
+  return s;
+};
+const bars = (s, obj, fmtKey) => {
+  const entries = Object.entries(obj || {});
+  if (!entries.length) { s.append($("p", { class: "muted" }, "No data yet.")); return; }
+  const max = Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
+  s.append(table(["", "", "USD"], entries.map(([k, v]) => [fmtKey(k),
+    $("div", { class: "bar", style: `width:${Math.round(100 * (Number(v) || 0) / max)}%` }), usd(Number(v))]), [2]));
+};
+
+function render(sum) {
+  const p = sum.panels, grid = document.getElementById("grid");
+  grid.replaceChildren();
+  document.getElementById("when").textContent = "fetched " + new Date(sum.fetched_at).toLocaleTimeString();
+  const me = p.whoami && p.whoami.ok ? p.whoami.data : null;
+  document.getElementById("org").textContent = me
+    ? `${me.organisation.name} · key level ${me.access_level} · scopes: ${me.scopes.join(", ")}`
+    : (p.whoami ? p.whoami.error : "");
+
+  grid.append(card("Unread chats", p.unreadChats, (s, d) => {
+    s.append($("div", { class: "big" }, show(d.unread ?? d.total ?? 0)));
+    const chats = asArray(d.chats).slice(0, 15);
+    if (chats.length) s.append(table(["Chat"], chats.map((c) => [show(c.custom_display_name || c.display_name || c.name || c.public_id)])));
+  }));
+
+  grid.append(card("Unread per model", p.unreadPerModel, (s, d) => {
+    const rows = asArray(d.models ?? d);
+    s.append(rows.length ? table(["Model", "Unread"], rows.map((r) => [show(r.name), show(r.unread_count)]), [1])
+      : $("p", { class: "muted" }, "Nothing unread."));
+  }));
+
+  grid.append(card("Live sales, last 24 h", p.liveSales, (s, d) => {
+    const sales = asArray(d.sales);
+    const total = sales.reduce((a, r) => a + (Number(r.price) || 0), 0);
+    s.append($("div", { class: "big" }, usd(total)), $("p", { class: "muted" }, `${sales.length} sales (newest 30 max), validated, mass DMs excluded`));
+    if (sales.length) s.append(table(["When", "Type", "Platform", "Model", "Fan", "USD"],
+      sales.slice(0, 15).map((r) => [new Date(r.sold_at).toLocaleString(), show(r.type), show(r.chatsite), show(r.model), show(r.fan), usd(r.price)]), [5]));
+    const subs = asArray(d.subscribers);
+    if (subs.length) s.append($("p", { class: "muted" }, `${subs.length} new subscribers in the same window`));
+  }));
+
+  grid.append(card("Recent sales (50 newest, incl. pending)", p.recentSales, (s, d) => {
+    const rows = asArray(d);
+    s.append(rows.length ? table(["Type", "Platform", "Model", "Chat", "Sold by", "Validated", "USD"],
+      rows.slice(0, 20).map((r) => [show(r.type), show(r.chatsite), show(r.model), show(r.chat), show(r.sold_by), show(r.status), usd(r.price)]), [6])
+      : $("p", { class: "muted" }, "No sales (a Chatter-level key always sees an empty list)."));
+  }));
+
+  grid.append(card("Revenue, last 7 days (gross, validated)", p.revenue, (s, d) =>
+    bars(s, d.weekly, (k) => new Date(k).toLocaleDateString())));
+  grid.append(card("Revenue, this year by month", p.revenue, (s, d) =>
+    bars(s, d.yearly, (k) => new Date(k).toLocaleDateString(undefined, { year: "numeric", month: "short" }))));
+
+  grid.append(card("Fans per model and platform", p.audience, (s, d) => {
+    const rows = asArray(d);
+    const delta = (x, w) => x && x[w] !== null && x[w] !== undefined ? (x[w] > 0 ? "+" : "") + x[w] : "?";
+    s.append(rows.length ? table(["Model", "Platform", "Fans", "24h", "7d", "Followers"],
+      rows.map((r) => [show(r.model_name), show(r.platform), show(r.fans), delta(r.fans_delta, "24h"), delta(r.fans_delta, "7d"), show(r.followers)]), [2, 3, 4, 5])
+      : $("p", { class: "muted" }, "No audience data."));
+  }));
+
+  grid.append(card("Models", p.models, (s, d) => {
+    const rows = asArray(d);
+    s.append(rows.length ? table(["Model", "Code", "Last update"], rows.map((r) => [show(r.name), show(r.model_code), show(r.latest_update)]))
+      : $("p", { class: "muted" }, "No active models visible to this key."));
+  }));
+}
+
+async function load(refresh) {
+  const r = await fetch("/api/summary" + (refresh ? "?refresh=1" : ""));
+  if (!r.ok) { document.getElementById("org").textContent = "Server error " + r.status; return; }
+  render(await r.json());
+}
+document.getElementById("refresh").addEventListener("click", () => load(true));
+load(false);
+setInterval(() => load(false), 120000);
+</script>
+</body>
+</html>
